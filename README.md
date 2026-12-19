@@ -12,6 +12,9 @@ inheritance. The project is only parsed, never run. No dependencies.
 
 Also runs `python main.py stats` inside the project folder and shows which functions
 called which. **This really runs the program**, including anything it writes or sends.
+Click ↗ next to a function or method that ran to open its call tree in a new tab: what called
+it above, what it called below, one level at a time.
+
 To record a project that has its own virtualenv, start buddy with that virtualenv's Python.
 
 Not recorded: calls made while files are being imported, and other processes the

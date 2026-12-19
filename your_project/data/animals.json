@@ -1,9 +1,59 @@
 {
   "animals": [
-    {"id": "dog-001", "species": "dog", "name": "Rex", "age": 3, "weight_kg": 28.0, "adopted": false, "breed": "german shepherd", "tricks": ["sit", "paw"]},
-    {"id": "dog-002", "species": "dog", "name": "Bella", "age": 9, "weight_kg": 7.5, "adopted": false, "breed": "dachshund", "tricks": []},
-    {"id": "dog-003", "species": "dog", "name": "Max", "age": 1, "weight_kg": 15.0, "adopted": false, "breed": "mixed", "tricks": ["sit"]},
-    {"id": "cat-001", "species": "cat", "name": "Luna", "age": 2, "weight_kg": 4.2, "adopted": false, "indoor_only": true, "lives_left": 9},
-    {"id": "cat-002", "species": "cat", "name": "Oliver", "age": 11, "weight_kg": 5.1, "adopted": false, "indoor_only": false, "lives_left": 7}
+    {
+      "id": "dog-001",
+      "species": "dog",
+      "name": "Rex",
+      "age": 3,
+      "weight_kg": 28.0,
+      "adopted": false,
+      "breed": "german shepherd",
+      "tricks": [
+        "sit",
+        "paw"
+      ]
+    },
+    {
+      "id": "dog-002",
+      "species": "dog",
+      "name": "Bella",
+      "age": 9,
+      "weight_kg": 7.5,
+      "adopted": false,
+      "breed": "dachshund",
+      "tricks": []
+    },
+    {
+      "id": "dog-003",
+      "species": "dog",
+      "name": "Max",
+      "age": 1,
+      "weight_kg": 15.0,
+      "adopted": false,
+      "breed": "mixed",
+      "tricks": [
+        "sit"
+      ]
+    },
+    {
+      "id": "cat-001",
+      "species": "cat",
+      "name": "Luna",
+      "age": 2,
+      "weight_kg": 4.2,
+      "adopted": false,
+      "indoor_only": true,
+      "lives_left": 9
+    },
+    {
+      "id": "cat-002",
+      "species": "cat",
+      "name": "Oliver",
+      "age": 11,
+      "weight_kg": 5.1,
+      "adopted": false,
+      "indoor_only": false,
+      "lives_left": 7
+    }
   ]
 }

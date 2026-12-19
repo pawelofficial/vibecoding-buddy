@@ -14,6 +14,7 @@ import tempfile
 import webbrowser
 from pathlib import Path
 
+PYTHON = "Python {}.{}".format(*sys.version_info)
 SKIP_DIRS = {"__pycache__", "node_modules", "site-packages", "build", "dist"}
 
 
@@ -62,7 +63,7 @@ def parse_module(path, base):
     try:
         tree = ast.parse(path.read_bytes())
     except (SyntaxError, ValueError) as exc:
-        module["error"] = f"cannot parse: {exc}"
+        module["error"] = f"{PYTHON} cannot read this file: {exc}"
         return module
 
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -185,7 +186,9 @@ def record(root, graph, command):
             sys.exit(f"the program ended without a recording (exit code {exit_code})")
         calls = json.loads(out.read_text(encoding="utf-8"))
     print(f"exit code {exit_code}, {len(calls)} different calls recorded")
-    return {"command": "python " + " ".join(command), "exit_code": exit_code, "calls": calls}
+    if exit_code and not calls:
+        print(f"The program failed before any function ran, see the error above. It was run with {PYTHON}.")
+    return {"command": "python " + " ".join(command), "python": PYTHON, "exit_code": exit_code, "calls": calls}
 
 
 def main():

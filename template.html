@@ -40,6 +40,13 @@
   .tile .open-tree { float: right; margin-left: 6px; padding: 0 4px; border-radius: 3px; color: #46525f;
                      font-weight: normal; text-decoration: none; }
   .tile .open-tree:hover { background: #1d4ed8; color: #fff; }
+  .tile .open-calls { margin-left: 5px; padding: 0 3px; border-radius: 3px; color: #1d4ed8; text-decoration: none; }
+  .tile .open-calls:hover, #steps a:hover { background: #1d4ed8; color: #fff; }
+  #steps .step { position: relative; }
+  #steps .step button { padding-right: 36px; }
+  #steps a { position: absolute; right: 10px; top: 6px; padding: 0 4px; border-radius: 3px; color: #1d4ed8; text-decoration: none; }
+  #arrows text { fill: #1d4ed8; font: bold 12px Consolas, monospace; paint-order: stroke; stroke: #f4f5f7; stroke-width: 4px; }
+  .focus #arrows text:not(.near) { opacity: 0; }
   .tile .grow { position: absolute; right: 10px; bottom: -11px; padding: 1px 8px; border: 1px solid #1d4ed8;
                 border-radius: 10px; background: #fff; color: #1d4ed8; font: bold 12px/16px Consolas, monospace; cursor: pointer; }
   .tile .grow:hover { background: #1d4ed8; color: #fff; }
@@ -76,8 +83,8 @@
 <body>
 <header>
   <b id="title"></b>
-  <span><svg width="30" height="8"><path d="M0 4H30" stroke="#9aa7b5" stroke-width="1.5"/></svg>A → B: B imports A</span>
-  <span><svg width="30" height="8"><path d="M0 4H30" stroke="#c2410c" stroke-width="2" stroke-dasharray="6 4"/></svg>A → B: B inherits from A</span>
+  <span class="file-key"><svg width="30" height="8"><path d="M0 4H30" stroke="#9aa7b5" stroke-width="1.5"/></svg>A → B: B imports A</span>
+  <span class="file-key"><svg width="30" height="8"><path d="M0 4H30" stroke="#c2410c" stroke-width="2" stroke-dasharray="6 4"/></svg>A → B: B inherits from A</span>
   <span id="call-key" hidden><svg width="30" height="8"><path d="M0 4H30" stroke="#1d4ed8" stroke-width="2"/></svg>A → B: A called B in this run</span>
   <span id="folders"></span>
   <label id="only-label"><input type="checkbox" id="only"> Show only connected tiles</label>
@@ -114,8 +121,15 @@ const handPlaced = new Map();   // key -> position of tiles dragged on the whole
 let allTiles = [], allArrows = [];   // the whole map, for the folders that are open now
 let partial = false;                 // true while only some of it is shown
 let visible = [], arrows = [], placed = handPlaced;   // what is shown, and its hand-placed tiles
-const asked = decodeURIComponent(location.hash.replace(/^#tree=/, ""));
-const center = graph.modules.some(m => m.name === asked) ? asked : null;   // set: this tab is a tree view
+// Functions of the recorded run are known as "path:name", for example "shelter/cli.py:main".
+const functionKey = end => end.path + ":" + end.name;
+const recorded = new Map((graph.run?.calls ?? []).flatMap(c => [c.from, c.to])
+  .filter(end => end).map(end => [functionKey(end), end]));
+// A link to #tree=<file> or #calls=<function> makes this tab a tree view around that one.
+const [, view, asked] = location.hash.match(/^#(tree|calls)=(.*)$/) ?? [];
+const wanted = asked && decodeURIComponent(asked);
+const ofCalls = view === "calls" && recorded.has(wanted);   // the tree shows functions, not files
+const center = ofCalls || graph.modules.some(m => m.name === wanted) ? wanted : null;
 let columns = [], selected = null, lastClicked = null;
 
 document.title = graph.project + " - buddy";
@@ -165,6 +179,12 @@ const allFolders = (node = root) =>
   node.children.filter(c => c.children).flatMap(c => [c, ...allFolders(c)]);
 allFolders().forEach((folder, i, all) => folder.hue = Math.round(30 + 360 * i / all.length) % 360);
 
+// Functions get a node too, next to their file, for the tree of calls.
+for (const [key, { path, name }] of recorded) {
+  const file = [...nodes.values()].find(n => n.module && n.path === path);
+  nodes.set(key, { key, path, parent: file.parent, calls: name });
+}
+
 const filesIn = node => node.children ? node.children.flatMap(filesIn) : [node];
 
 function closeAll() {
@@ -197,6 +217,23 @@ function shownAs(key) {
 }
 
 // ---- tiles ----
+
+const functionLabel = end =>
+  !end ? "(outside the project)" : end.name === "<module>" ? "(top of file)" : end.name + "()";
+
+// The ↗ that opens a tree in a new tab.
+function treeLink(view, key, className, title) {
+  const link = document.createElement("a");
+  link.className = className;
+  link.textContent = "↗";
+  link.title = title;
+  link.href = `#${view}=` + encodeURIComponent(key);
+  link.target = "_blank";
+  link.draggable = false;
+  link.addEventListener("click", e => e.stopPropagation());
+  return link;
+}
+const callsLink = (key, className) => treeLink("calls", key, className, "Open its calls in this run in a new tab");
 
 // Functions that ran, as "path:name". A nested function also marks the function or method around it.
 const ran = new Set(), ranFiles = new Set();
@@ -244,17 +281,11 @@ function createTile(node) {
   const name = node.path.slice(node.parent.path.length);
   const label = add(title, "small");
   if (!node.children) {
-    const link = document.createElement("a");
-    link.className = "open-tree";
-    link.textContent = "↗";
-    link.title = "Open this file's connections in a new tab";
-    link.href = "#tree=" + encodeURIComponent(node.key);
-    link.target = "_blank";
-    link.draggable = false;
-    link.addEventListener("click", e => e.stopPropagation());
-    title.prepend(link);
+    title.prepend(node.calls ? callsLink(node.key, "open-tree")
+      : treeLink("tree", node.key, "open-tree", "Open this file's connections in a new tab"));
   }
-  if (node.parent === root || center) label.textContent = node.parent.path || "./";
+  if (node.calls) label.textContent = node.path;
+  else if (node.parent === root || center) label.textContent = node.parent.path || "./";
   else folderButton(label, node.parent.path, node.parent, false);
   const body = add(el, "div", "body");
   if (node.children) {
@@ -266,6 +297,12 @@ function createTile(node) {
     }
     const more = node.children.length - LISTED;
     if (more > 0) add(body, "div", "bases", `and ${more} more`);
+  } else if (node.calls) {
+    // Long names wrap after the class name.
+    functionLabel(recorded.get(node.key)).split(/(?<=\.)/).forEach(part => {
+      title.append(part, document.createElement("wbr"));
+    });
+    fillFunction(body, node.key);
   } else {
     title.append(name);
     fillFile(body, node.module, tile);
@@ -280,7 +317,20 @@ function createTile(node) {
   return tile;
 }
 
+// What the arrows of a call tree cannot show.
+function fillFunction(body, key) {
+  for (const { from, to, count } of graph.run.calls) {
+    if (functionKey(to) !== key) continue;
+    if (!from) add(body, "div", "bases", `called from outside the project ×${count}`);
+    else if (functionKey(from) === key) add(body, "div", "bases", `calls itself ×${count}`);
+  }
+}
+
 function fillFile(body, module, tile) {
+  const addCallsLink = (line, name) => {
+    const key = module.path + ":" + name;
+    if (recorded.has(key)) line.append(callsLink(key, "open-calls"));
+  };
   if (module.error) add(body, "div", "error", module.error);
   for (const cls of module.classes) {
     const details = add(body, cls.methods.length ? "details" : "div");
@@ -288,12 +338,15 @@ function fillFile(body, module, tile) {
     add(line, "b", ranClass(module, cls.name), cls.name);
     if (cls.bases.length) add(line, "span", "bases", "(" + cls.bases.join(", ") + ")");
     for (const name of cls.methods) {
-      add(details, "div", "method" + ranClass(module, cls.name + "." + name), name + "()");
+      const method = cls.name + "." + name;
+      addCallsLink(add(details, "div", "method" + ranClass(module, method), name + "()"), method);
     }
     details.addEventListener("toggle", () => resized(tile));
     line.addEventListener("click", e => { if (cls.methods.length) e.stopPropagation(); });
   }
-  for (const name of module.functions) add(body, "div", ranClass(module, name), name + "()");
+  for (const name of module.functions) {
+    addCallsLink(add(body, "div", ranClass(module, name), name + "()"), name);
+  }
 }
 
 // ---- what is on the map ----
@@ -363,6 +416,11 @@ function drawArrow(arrow) {
   arrow.el.classList.add(arrow.kind);
   arrow.el.setAttribute("marker-mid", `url(#head-${arrow.kind})`);
   svg.append(arrow.el);
+  if (arrow.count > 1) {
+    arrow.text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    arrow.text.textContent = "×" + arrow.count;
+    svg.append(arrow.text);
+  }
 }
 
 // Tiles nobody imports go left; everything else goes right of its importers.
@@ -456,6 +514,11 @@ function draw() {
     // Two files that use each other share a line: keep their triangles apart.
     const at = trianglePlace(curve, pairs.has(arrow.to + " " + arrow.from) ? 0.4 : 0.5);
     arrow.el.setAttribute("d", splitCurve(curve, at));
+    if (arrow.text) {
+      const [x, y] = pointOn(curve, at);
+      arrow.text.setAttribute("x", x + 9);
+      arrow.text.setAttribute("y", y + 4);
+    }
   }
 }
 
@@ -493,7 +556,7 @@ function mapArrow(arrow, a, b) {
   return [[x1, y1], [x1 + out * 50, y1], [x2 + into * 50, y2], [x2, y2]];
 }
 
-// ---- tree view: one file in the middle, in its own tab ----
+// ---- tree view: one file, or one function of a recorded run, in the middle of its own tab ----
 
 // What a file uses goes in the row above it, what uses it in the row below.
 // The last of `steps` holds what is expanded: "file up" shows what a file uses, "file down" what uses it.
@@ -505,13 +568,42 @@ const isExpanded = (expanded, key, up) => expanded.has(key + (up ? " up" : " dow
 
 function startTree() {
   const { path } = nodes.get(center);
-  document.title = path + " - buddy";
-  document.getElementById("title").textContent = path;
+  const name = ofCalls ? functionLabel(recorded.get(center)) : path;
+  document.title = name + " - buddy";
+  document.getElementById("title").textContent = name;
   for (const id of ["folders", "only-label"]) document.getElementById(id).hidden = true;
   document.getElementById("tree-controls").hidden = false;
   document.getElementById("call-key").hidden = !graph.run;
   document.getElementById("hint").textContent =
-    "Above: what a file uses. Below: what uses it. Click +3 on a tile to show 3 more files connected to it.";
+    ofCalls ? `Above: what called it. Below: what it called, in order. Recorded from: ${graph.run.command}`
+    : "Above: what a file uses. Below: what uses it. Click +3 on a tile to show 3 more files connected to it.";
+  if (ofCalls) {
+    for (const key of document.querySelectorAll(".file-key")) key.hidden = true;
+    startCalls();
+  } else startFiles();
+  steps.push(new Set(bothWays(center)));
+  document.getElementById("more").addEventListener("click", () => {
+    steps.push(nextLevel());
+    renderTree(center);
+  });
+  document.getElementById("less").addEventListener("click", () => { steps.pop(); renderTree(center); });
+  window.addEventListener("resize", layoutTree);
+  renderTree(center);
+}
+
+// Callers go above and what they call below, so the tree reads downwards in the order of the run.
+function startCalls() {
+  for (const key of recorded.keys()) around.set(key, []);
+  for (const [order, { from, to, count }] of graph.run.calls.entries()) {
+    if (!from || functionKey(from) === functionKey(to)) continue;
+    const arrow = { from: functionKey(from), to: functionKey(to), kind: "call", count };
+    treeArrows.push(arrow);
+    around.get(arrow.from).push({ key: arrow.to, up: false, order });
+    around.get(arrow.to).push({ key: arrow.from, up: true, order });
+  }
+}
+
+function startFiles() {
   treeArrows.push(...collectArrows(key => key));
   for (const module of graph.modules) around.set(module.name, []);
   // Imports are listed before recorded calls, so they decide the row when the two disagree.
@@ -524,14 +616,6 @@ function startTree() {
     around.get(from).push({ key: to, up: true });
     around.get(to).push({ key: from, up: false });
   }
-  steps.push(new Set(bothWays(center)));
-  document.getElementById("more").addEventListener("click", () => {
-    steps.push(nextLevel());
-    renderTree(center);
-  });
-  document.getElementById("less").addEventListener("click", () => { steps.pop(); renderTree(center); });
-  window.addEventListener("resize", layoutTree);
-  renderTree(center);
 }
 
 // Keep going in the same direction: up from the files above, down from the files below. Turning
@@ -551,32 +635,38 @@ function nextLevel() {
 
 // `anchor` is the tile that keeps its place on the screen.
 function renderTree(anchor) {
+  const unit = ofCalls ? "function" : "file";
   const top = () => tiles.get(anchor).el.getBoundingClientRect();
   const before = allTiles.length ? top() : null;
   const expanded = steps[steps.length - 1];
   for (const tile of allTiles) tile.el.remove();
-  for (const arrow of allArrows) arrow.el.remove();
+  for (const arrow of allArrows) {
+    arrow.el.remove();
+    arrow.text?.remove();
+  }
 
   // Walk outwards from the center, as far as files are expanded.
-  const found = new Map([[center, { row: 0, inherit: false }]]);
+  const order = ofCalls ? graph.run.calls.findIndex(c => functionKey(c.to) === center) : 0;
+  const found = new Map([[center, { row: 0, inherit: false, order }]]);
   for (const [key, { row }] of found) {   // a Map also visits what is added on the way
     for (const next of around.get(key)) {
       if (!isExpanded(expanded, key, next.up)) continue;
-      if (!found.has(next.key)) found.set(next.key, { row: row + (next.up ? -1 : 1), inherit: next.inherit });
+      if (found.has(next.key)) continue;
+      found.set(next.key, { row: row + (next.up ? -1 : 1), inherit: next.inherit, order: next.order });
     }
   }
   const hidden = key => new Set(around.get(key).map(n => n.key).filter(k => !found.has(k))).size;
   const complete = [...found.keys()].every(key => !hidden(key));
 
-  allTiles = [...found].map(([key, { row, inherit }]) => {
+  allTiles = [...found].map(([key, { row, inherit, order }]) => {
     if (!tiles.has(key)) tiles.set(key, createTile(nodes.get(key)));
     const tile = tiles.get(key), count = hidden(key);
-    Object.assign(tile, { row, inherit });
+    Object.assign(tile, { row, inherit, order });
     tile.el.classList.toggle("center", key === center);
     tile.el.querySelector(".grow")?.remove();
     if (count) {
       const button = add(tile.el, "button", "grow", "+" + count);
-      button.title = `Show ${count} more connected ${count === 1 ? "file" : "files"}`;
+      button.title = `Show ${count} more connected ${unit}${count === 1 ? "" : "s"}`;
       button.addEventListener("click", e => {
         e.stopPropagation();
         if (e.detail > 1) return;   // a double-click is still one step
@@ -595,7 +685,7 @@ function renderTree(anchor) {
   document.getElementById("more").disabled = complete;
   document.getElementById("less").disabled = steps.length === 1;
   document.getElementById("tree-count").textContent =
-    `${allTiles.length} of ${graph.modules.length} files` + (complete ? ", everything connected is shown" : "");
+    `${allTiles.length} of ${around.size} ${unit}s` + (complete ? ", everything connected is shown" : "");
   select(null);
   layoutTree();
   if (before) window.scrollBy(top().left - before.left, top().top - before.top);
@@ -618,7 +708,9 @@ function layoutTree() {
   for (const number of [...rows.keys()].sort((a, b) => a - b)) {
     // Inheritance first, then by folder so that colors stay together.
     const path = t => nodes.get(t.key).path, folder = t => nodes.get(t.key).parent.path;
-    const row = rows.get(number).sort((a, b) => b.inherit - a.inherit
+    // Functions go in the order of the calls that connect them to the tree.
+    const row = ofCalls ? rows.get(number).sort((a, b) => a.order - b.order)
+      : rows.get(number).sort((a, b) => b.inherit - a.inherit
       || folder(a).localeCompare(folder(b)) || path(a).localeCompare(path(b)));
     for (let i = 0; i < row.length; i += perLine) {
       const line = row.slice(i, i + perLine);
@@ -641,7 +733,7 @@ function layoutTree() {
 
 // Arrows run between the top and bottom edges; side by side, they arch over the tiles.
 function treeArrow(arrow, a, b) {
-  const shift = WIDTH / 2 + (arrow.kind === "call" ? 16 : 0);
+  const shift = WIDTH / 2 + (arrow.kind === "call" && !ofCalls ? 16 : 0);
   const x1 = a.x + shift, x2 = b.x + shift;
   if (b.y + b.h < a.y) return [[x1, a.y], [x1, a.y - 50], [x2, b.y + b.h + 50], [x2, b.y + b.h]];
   if (a.y + a.h < b.y) return [[x1, a.y + a.h], [x1, a.y + a.h + 50], [x2, b.y - 50], [x2, b.y]];
@@ -698,7 +790,10 @@ function focus(near, isNear, key) {
   const any = [...near].some(n => n), before = selected;
   selected = key;
   board.classList.toggle("focus", any);
-  for (const arrow of allArrows) arrow.el.classList.toggle("near", isNear(arrow));
+  for (const arrow of allArrows) {
+    arrow.el.classList.toggle("near", isNear(arrow));
+    arrow.text?.classList.toggle("near", isNear(arrow));
+  }
   document.querySelector("#steps .selected")?.classList.remove("selected");
   for (const tile of allTiles) {
     tile.el.classList.toggle("near", near.has(tile.key));
@@ -723,16 +818,18 @@ function listCalls(run) {
   steps.style.top = document.querySelector("header").offsetHeight + "px";
   document.body.style.paddingRight = "340px";
   board.classList.add("recorded");
-  add(steps, "p", "", `${run.command} (exit code ${run.exit_code})`);
+  add(steps, "p", "", `${run.command} (${run.python}, exit code ${run.exit_code})`);
   add(steps, "p", "", run.calls.length
-    ? "Calls in the order they first happened. Faded files had no function running. Click a call to find it."
+    ? "Calls in the order they first happened. Faded files had no function running. Click a call to find it, or ↗ to open its call tree."
+    : run.exit_code ? `The program failed before any function ran. The error is in the terminal. If it is a SyntaxError, the project may need a newer Python than ${run.python}.`
     : "No function of this project ran.");
-  const label = end => !end ? "(outside the project)" : end.name === "<module>" ? "(top of file)" : end.name + "()";
   run.calls.forEach((call, i) => {
-    const button = add(steps, "button", "", `${i + 1}. ${label(call.from)} → ${label(call.to)}`
+    const step = add(steps, "div", "step");
+    const button = add(step, "button", "", `${i + 1}. ${functionLabel(call.from)} → ${functionLabel(call.to)}`
       + (call.count > 1 ? ` ×${call.count}` : ""));
     add(button, "small", "", call.from && call.from.path !== call.to.path
       ? `${call.from.path} → ${call.to.path}` : call.to.path);
+    step.append(callsLink(functionKey(call.to), ""));
     button.addEventListener("click", e => {
       e.stopPropagation();
       if (button.classList.contains("selected")) return select(null);
