@@ -1,1 +1,24 @@
-tool for visualizing python project
+# vibecoding-buddy
+
+Tool for visualizing Python projects.
+
+    python buddy.py your_project
+
+Opens a page in the browser with one tile per file and arrows for imports and
+inheritance. The project is only parsed, never run. No dependencies.
+
+    python buddy.py your_project main.py stats
+    python buddy.py your_project -m unittest
+
+Also runs `python main.py stats` inside the project folder and shows which functions
+called which. **This really runs the program**, including anything it writes or sends.
+To record a project that has its own virtualenv, start buddy with that virtualenv's Python.
+
+Not recorded: calls made while files are being imported, and other processes the
+program starts.
+
+Folders can be closed into a single tile that keeps the arrows of everything inside.
+Big projects start with some folders closed.
+
+Arrows point to the file that defines a name, even when it is imported through an
+`__init__.py`. An `__init__.py` that only re-exports names is left out.

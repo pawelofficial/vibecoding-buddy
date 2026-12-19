@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>buddy</title>
+<style>
+  body { margin: 0; background: #f4f5f7; color: #1f2933; font: 13px/1.45 system-ui, sans-serif; }
+  header { position: sticky; left: 0; top: 0; z-index: 4; width: 100vw; box-sizing: border-box;
+           padding: 10px 24px; background: #fff; border-bottom: 1px solid #d5dae1;
+           display: flex; gap: 24px; align-items: center; }
+  header b { font-size: 15px; }
+  header svg { vertical-align: middle; margin-right: 6px; }
+  header .hint { color: #5d6b7a; }
+  #board { position: relative; }
+  #arrows { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #arrows path { fill: none; stroke: #9aa7b5; stroke-width: 1.3; }
+  #arrows path.inherit { stroke: #c2410c; stroke-width: 2; stroke-dasharray: 6 4; }
+  .tile { position: absolute; z-index: 1; width: 210px; box-sizing: border-box; background: #fff;
+          border: 1px solid #c3cbd5; border-radius: 6px; cursor: grab; overflow-wrap: anywhere;
+          user-select: none; touch-action: none; }
+  .tile summary { cursor: pointer; }
+  .tile h2 { margin: 0; padding: 7px 10px; font-size: 14px; border-bottom: 1px solid #e4e8ed; }
+  .tile h2 small { display: block; font-weight: normal; font-size: 11px; color: #5d6b7a; }
+  /* --hue is the folder's color: files get a colored title, closed folders are colored all over. */
+  .tile.tinted { border-color: oklch(0.75 0.09 var(--hue)); }
+  .tile.tinted h2 { background: oklch(0.92 0.06 var(--hue)); border-radius: 5px 5px 0 0; }
+  .tile.tinted h2 small { color: #46525f; }
+  .tile.folder { background: oklch(0.92 0.06 var(--hue)); border: 2px solid oklch(0.6 0.13 var(--hue)); }
+  .tile.folder h2 { border-bottom-color: oklch(0.75 0.09 var(--hue)); }
+  .tile .fold { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .tile .fold:hover { text-decoration: underline; }
+  .tile .icon { display: inline-block; width: 15px; margin-right: 6px; border: 1px solid #8a96a3; border-radius: 3px;
+                background: #fff; color: #1f2933; font: bold 13px/14px Consolas, monospace; text-align: center; }
+  .tile .fold:hover .icon { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  #folders { white-space: nowrap; }
+  #folders button { margin-right: 6px; font: inherit; }
+  .tile .body { padding: 6px 10px 8px 24px; font-family: Consolas, monospace; font-size: 12px; }
+  .tile .body:empty { display: none; }
+  .tile summary { list-style-position: outside; }
+  .tile .bases, .tile .method { color: #5d6b7a; }
+  .tile .method { padding-left: 14px; }
+  .tile .error { color: #b91c1c; }
+  #board .tile.dragging { z-index: 3; cursor: grabbing; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); }
+  .tile.selected { border-color: #1d4ed8; box-shadow: 0 0 0 2px #1d4ed8; }
+  #arrows path.call { stroke: #1d4ed8; stroke-width: 2; }
+  .ran-code { color: #1d4ed8; font-weight: bold; }
+  #board.recorded:not(.focus) .tile:not(.ran) { opacity: .45; }
+  #board.recorded:not(.focus) #arrows path:not(.call) { opacity: .3; }
+  #steps { position: fixed; right: 0; bottom: 0; z-index: 4; width: 340px; box-sizing: border-box;
+           overflow-y: auto; background: #fff; border-left: 1px solid #d5dae1; }
+  #steps p { margin: 0; padding: 10px 14px; color: #5d6b7a; }
+  #steps button { display: block; width: 100%; padding: 6px 14px; border: 0; border-top: 1px solid #e4e8ed;
+                  background: none; color: inherit; font: 12px/1.45 Consolas, monospace; text-align: left;
+                  cursor: pointer; overflow-wrap: anywhere; }
+  #steps button:hover { background: #f4f5f7; }
+  #steps button.selected { background: #dbe6ff; }
+  #steps small { display: block; color: #5d6b7a; }
+  [hidden] { display: none !important; }
+  .focus .tile:not(.near) { opacity: .25; }
+  .focus #arrows { z-index: 2; }
+  .focus .tile.near { z-index: 3; }
+  .focus #arrows path:not(.near) { opacity: 0; }
+</style>
+</head>
+<body>
+<header>
+  <b id="title"></b>
+  <span><svg width="30" height="8"><path d="M0 4H30" stroke="#9aa7b5" stroke-width="1.5"/></svg>imports</span>
+  <span><svg width="30" height="8"><path d="M0 4H30" stroke="#c2410c" stroke-width="2" stroke-dasharray="6 4"/></svg>inherits from</span>
+  <span id="call-key" hidden><svg width="30" height="8"><path d="M0 4H30" stroke="#1d4ed8" stroke-width="2"/></svg>called in this run</span>
+  <span id="folders"></span>
+  <span class="hint">Drag tiles to move them. Click a tile to see only its arrows, a class to list its methods. Double-click a folder or click its + to open it, − to close it.</span>
+</header>
+<div id="board">
+  <svg id="arrows">
+    <defs>
+      <marker id="head-import" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#9aa7b5;stroke:none;opacity:1"/></marker>
+      <marker id="head-inherit" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#c2410c;stroke:none;opacity:1"/></marker>
+      <marker id="head-call" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#1d4ed8;stroke:none;opacity:1"/></marker>
+    </defs>
+  </svg>
+</div>
+<aside id="steps" hidden></aside>
+<script>
+const graph = __GRAPH__;
+const WIDTH = 210, GAP_X = 80, GAP_Y = 22, MARGIN = 24;
+const START_TILES = 40;   // open folders at the start while the map stays below this
+const LISTED = 8;         // names listed on a closed folder
+const board = document.getElementById("board");
+const svg = document.getElementById("arrows");
+const root = { key: "", path: "", children: [], open: true };
+const nodes = new Map();  // module name or folder path -> file or folder in the tree
+const tiles = new Map();  // same key -> its tile, created when first shown
+let visible = [], arrows = [], columns = [], selected = null, lastClicked = null;
+
+document.title = graph.project + " - buddy";
+document.getElementById("title").textContent = graph.project;
+
+function add(parent, tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text) el.textContent = text;
+  parent.append(el);
+  return el;
+}
+
+// ---- folder tree ----
+
+function folderNode(path) {   // path ends with "/", or is "" for the root
+  if (!path) return root;
+  if (!nodes.has(path)) {
+    const parent = folderNode(path.slice(0, path.lastIndexOf("/", path.length - 2) + 1));
+    const node = { key: path, path, parent, children: [], open: false };
+    nodes.set(path, node);
+    parent.children.push(node);
+  }
+  return nodes.get(path);
+}
+
+for (const module of graph.modules) {
+  const parent = folderNode(module.path.slice(0, module.path.lastIndexOf("/") + 1));
+  const node = { key: module.name, path: module.path, parent, module };
+  nodes.set(module.name, node);
+  parent.children.push(node);
+}
+
+// A folder holding nothing but one folder is not worth a click: src/ + pkg/ becomes src/pkg/.
+function mergeChains(node) {
+  node.children = node.children.map(child => {
+    while (child.children?.length === 1 && child.children[0].children) child = child.children[0];
+    child.parent = node;
+    if (child.children) mergeChains(child);
+    return child;
+  });
+}
+mergeChains(root);
+
+// Spread the folders over the color wheel in tree order, so subfolders get colors near their parent's.
+const allFolders = (node = root) =>
+  node.children.filter(c => c.children).flatMap(c => [c, ...allFolders(c)]);
+allFolders().forEach((folder, i, all) => folder.hue = Math.round(30 + 360 * i / all.length) % 360);
+
+const filesIn = node => node.children ? node.children.flatMap(filesIn) : [node];
+
+function closeAll() {
+  for (const folder of allFolders()) folder.open = false;
+  if (root.children.length === 1) root.children[0].open = true;   // a single tile says nothing
+}
+
+function openWhatFits() {
+  closeAll();
+  let level = [root], count = 0;
+  const shown = node => node.children ? (node.open ? node.children.reduce((n, c) => n + shown(c), 0) : 1) : 1;
+  count = shown(root);
+  while (level.length) {
+    const next = level.flatMap(f => f.open ? f.children.filter(c => c.children) : []);
+    next.sort((a, b) => a.children.length - b.children.length);
+    for (const folder of next) {
+      if (folder.open || count + folder.children.length - 1 > START_TILES) continue;
+      folder.open = true;
+      count += folder.children.length - 1;
+    }
+    level = next;
+  }
+}
+
+// The tile standing for a file: itself, or the outermost closed folder around it.
+function shownAs(key) {
+  let node = nodes.get(key), result = node;
+  for (; node !== root; node = node.parent) if (node.children && !node.open) result = node;
+  return result.key;
+}
+
+// ---- tiles ----
+
+// Functions that ran, as "path:name". A nested function also marks the function or method around it.
+const ran = new Set(), ranFiles = new Set();
+for (const call of graph.run?.calls ?? []) {
+  for (const end of [call.from, call.to]) {
+    if (!end) continue;
+    ranFiles.add(end.path);
+    const parts = end.name.split(".");
+    parts.forEach((_, i) => ran.add(end.path + ":" + parts.slice(0, i + 1).join(".")));
+  }
+}
+const ranClass = (module, name) => ran.has(module.path + ":" + name) ? " ran-code" : "";
+const anyRan = node => filesIn(node).some(f => ranFiles.has(f.path));
+
+function setOpen(folder, open) {
+  folder.open = open;
+  lastClicked = null;
+  render();
+  const key = open ? shownAs(filesIn(folder)[0].key) : folder.key;
+  tiles.get(key).el.scrollIntoView({ block: "center", inline: "center" });
+}
+
+function folderButton(parent, text, folder, open) {
+  const button = add(parent, "button", "fold");
+  add(button, "span", "icon", open ? "+" : "−");
+  button.append(text);
+  button.title = open ? "Open this folder" : "Close this folder";
+  button.addEventListener("click", e => { 
+    e.stopPropagation();
+    // The second click of a double-click may land on whatever moved here: ignore it.
+    if (e.detail < 2) setOpen(folder, open);
+  });
+}
+
+function createTile(node) {
+  const el = document.createElement("div");
+  el.className = "tile" + (node.children ? " folder" : "") + (anyRan(node) ? " ran" : "");
+  const tile = { key: node.key, el };
+  const hue = node.children ? node.hue : node.parent.hue;   // files directly in the project have none
+  if (hue !== undefined) {
+    el.classList.add("tinted");
+    el.style.setProperty("--hue", hue);
+  }
+  const title = add(el, "h2");
+  const name = node.path.slice(node.parent.path.length);
+  const label = add(title, "small");
+  if (node.parent === root) label.textContent = "./";
+  else folderButton(label, node.parent.path, node.parent, false);
+  const body = add(el, "div", "body");
+  if (node.children) {
+    folderButton(title, name, node, true);
+    const total = filesIn(node).length;
+    add(title, "small", "", total === 1 ? "1 file" : total + " files");
+    for (const child of node.children.slice(0, LISTED)) {
+      add(body, "div", anyRan(child) ? "ran-code" : "", child.path.slice(node.path.length));
+    }
+    const more = node.children.length - LISTED;
+    if (more > 0) add(body, "div", "bases", `and ${more} more`);
+  } else {
+    title.append(name);
+    fillFile(body, node.module, tile);
+  }
+  el.addEventListener("click", e => {
+    e.stopPropagation();
+    if (e.detail === 2 && node.children && lastClicked === node.key) return setOpen(node, true);
+    lastClicked = node.key;
+    select(selected === node.key ? null : node.key);
+  });
+  makeDraggable(tile);
+  return tile;
+}
+
+function fillFile(body, module, tile) {
+  if (module.error) add(body, "div", "error", module.error);
+  for (const cls of module.classes) {
+    const details = add(body, cls.methods.length ? "details" : "div");
+    const line = add(details, cls.methods.length ? "summary" : "div");
+    add(line, "b", ranClass(module, cls.name), cls.name);
+    if (cls.bases.length) add(line, "span", "bases", "(" + cls.bases.join(", ") + ")");
+    for (const name of cls.methods) {
+      add(details, "div", "method" + ranClass(module, cls.name + "." + name), name + "()");
+    }
+    details.addEventListener("toggle", () => resized(tile));
+    line.addEventListener("click", e => { if (cls.methods.length) e.stopPropagation(); });
+  }
+  for (const name of module.functions) add(body, "div", ranClass(module, name), name + "()");
+}
+
+// ---- what is on the map ----
+
+// Show the tiles and arrows for the folders that are open now.
+function render() {
+  for (const tile of visible) tile.el.remove();
+  for (const arrow of arrows) arrow.el.remove();
+  visible = [];
+  const show = node => {
+    if (node.children && node.open) return node.children.forEach(show);
+    if (!tiles.has(node.key)) tiles.set(node.key, createTile(node));
+    visible.push(tiles.get(node.key));
+  };
+  show(root);
+  for (const tile of visible) board.append(tile.el);
+
+  // One arrow per pair of tiles; inheritance wins over a plain import. Recorded calls get their own.
+  const links = new Map(), callLinks = new Map();
+  for (const edge of graph.edges) {
+    const from = shownAs(edge.from), to = shownAs(edge.to), id = from + " " + to;
+    if (from === to) continue;
+    if (!links.has(id)) links.set(id, { from, to, kind: edge.kind });
+    if (edge.kind === "inherit") links.get(id).kind = "inherit";
+  }
+  for (const call of graph.run?.calls ?? []) {
+    if (!call.from) continue;
+    const from = shownAs(byPath.get(call.from.path)), to = shownAs(byPath.get(call.to.path));
+    if (from !== to) callLinks.set(from + " " + to, { from, to, kind: "call" });
+  }
+  arrows = [...links.values()];
+  arrangeColumns();
+  arrows.push(...callLinks.values());
+  arrows.forEach(drawArrow);
+  select(null);
+  layout();
+}
+
+function drawArrow(arrow) {
+  arrow.el = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  arrow.el.classList.add(arrow.kind);
+  arrow.el.setAttribute("marker-end", `url(#head-${arrow.kind})`);
+  svg.append(arrow.el);
+}
+
+// Tiles nobody imports go left; everything else goes right of its importers.
+function arrangeColumns() {
+  const importers = new Map(visible.map(t => [t.key, []]));
+  const linked = new Map(visible.map(t => [t.key, []]));
+  for (const { from, to } of arrows) {
+    importers.get(to).push(from);
+    linked.get(from).push(to);
+    linked.get(to).push(from);
+  }
+  const depth = new Map(), active = new Set();   // active: on the current path, so a cycle
+  const column = key => {
+    if (!depth.has(key)) {
+      active.add(key);
+      let result = 0;
+      for (const i of importers.get(key)) if (!active.has(i)) result = Math.max(result, column(i) + 1);
+      active.delete(key);
+      depth.set(key, result);
+    }
+    return depth.get(key);
+  };
+  const byDepth = [];
+  for (const tile of visible) (byDepth[column(tile.key)] ??= []).push(tile);
+  columns = byDepth.filter(c => c);   // cycles can leave a column empty
+  columns.forEach((c, i) => c.forEach(t => t.column = i));
+
+  // Order each column so tiles sit near the ones they are connected to.
+  const number = column => column.forEach((t, i) => t.pos = (i + 0.5) / column.length);
+  columns.forEach(number);
+  for (let pass = 0; pass < 8; pass++) {
+    for (const column of columns) {
+      for (const t of column) {
+        const near = linked.get(t.key).map(key => tiles.get(key).pos);
+        t.want = near.length ? near.reduce((a, b) => a + b) / near.length : t.pos;
+      }
+      column.sort((a, b) => a.want - b.want);
+      number(column);
+    }
+  }
+}
+
+function layout() {
+  for (const t of visible) t.h = t.el.offsetHeight;
+  const heights = columns.map(c => c.reduce((sum, t) => sum + t.h + GAP_Y, -GAP_Y));
+  const tallest = Math.max(...heights);
+  columns.forEach((column, i) => {
+    let y = MARGIN + (tallest - heights[i]) / 2;
+    for (const t of column) {
+      if (!t.moved) {   // tiles placed by hand stay where they were put
+        t.x = MARGIN + i * (WIDTH + GAP_X);
+        t.y = y;
+      }
+      y += t.h + GAP_Y;
+    }
+  });
+  draw();
+}
+
+// A class was opened or closed: shift the tiles below, except those placed by hand.
+function resized(tile) {
+  if (!tile.el.isConnected) return;
+  const change = tile.el.offsetHeight - tile.h;
+  tile.h += change;
+  if (!tile.moved) {
+    const column = columns[tile.column];
+    for (const t of column.slice(column.indexOf(tile) + 1)) if (!t.moved) t.y += change;
+  }
+  draw();
+}
+
+// Put tiles and arrows at their current positions.
+function draw() {
+  let width = 0, height = 0;
+  for (const t of visible) {
+    t.el.style.left = t.x + "px";
+    t.el.style.top = t.y + "px";
+    width = Math.max(width, t.x + WIDTH + MARGIN);
+    height = Math.max(height, t.y + t.h + MARGIN);
+  }
+  board.style.width = width + "px";
+  board.style.height = height + "px";
+  svg.setAttribute("width", width + GAP_X);
+  svg.setAttribute("height", height);
+  for (const arrow of arrows) {
+    const a = tiles.get(arrow.from), b = tiles.get(arrow.to);
+    const y0 = arrow.kind === "call" ? 36 : 20;   // keep calls apart from imports
+    // Leave on the side facing the target; if the tiles are above each other, loop around the right.
+    const out = b.x + WIDTH < a.x ? -1 : 1, into = b.x > a.x + WIDTH ? -1 : 1;
+    const x1 = a.x + (out > 0 ? WIDTH : 0), y1 = a.y + y0;
+    const x2 = b.x + (into > 0 ? WIDTH : 0), y2 = b.y + y0;
+    arrow.el.setAttribute("d",
+      `M${x1} ${y1}C${x1 + out * 50} ${y1} ${x2 + into * 50} ${y2} ${x2} ${y2}`);
+  }
+}
+
+// ---- mouse ----
+
+function makeDraggable(tile) {
+  const el = tile.el;
+  let start = null, dragged = false;
+  el.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    dragged = false;
+    start = { px: e.pageX, py: e.pageY, x: tile.x, y: tile.y };
+  });
+  el.addEventListener("pointermove", e => {
+    if (!start) return;
+    if (!(e.buttons & 1)) { start = null; return; }   // released outside the tile
+    const dx = e.pageX - start.px, dy = e.pageY - start.py;
+    if (!dragged) {
+      if (Math.hypot(dx, dy) < 5) return;   // still a click
+      dragged = tile.moved = true;
+      el.setPointerCapture(e.pointerId);
+      el.classList.add("dragging");
+    }
+    tile.x = Math.max(0, start.x + dx);
+    tile.y = Math.max(0, start.y + dy);
+    draw();
+  });
+  const stop = () => { start = null; el.classList.remove("dragging"); };
+  el.addEventListener("pointerup", stop);
+  el.addEventListener("pointercancel", stop);
+  // The browser sends a click after a drag: it must not select the tile or open a class.
+  el.addEventListener("click", e => {
+    if (!dragged) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    dragged = false;
+    board.append(el);   // keep the dropped tile on top of the others
+  }, true);
+}
+
+function select(key) {
+  const near = new Set([key]);
+  const touches = arrow => arrow.from === key || arrow.to === key;
+  for (const arrow of arrows) if (touches(arrow)) near.add(arrow.from).add(arrow.to);
+  focus(near, touches, key);
+}
+
+// Fade everything except the given tiles and arrows.
+function focus(near, isNear, key) {
+  selected = key;
+  board.classList.toggle("focus", [...near].some(n => n));
+  for (const arrow of arrows) arrow.el.classList.toggle("near", isNear(arrow));
+  document.querySelector("#steps .selected")?.classList.remove("selected");
+  for (const tile of visible) {
+    tile.el.classList.toggle("near", near.has(tile.key));
+    tile.el.classList.toggle("selected", tile.key === key);
+  }
+}
+
+// ---- recorded run ----
+
+const byPath = new Map(graph.modules.map(m => [m.path, m.name]));
+
+// List every recorded call; the arrows are added by render().
+function listCalls(run) {
+  const steps = document.getElementById("steps");
+  steps.hidden = document.getElementById("call-key").hidden = false;
+  steps.style.top = document.querySelector("header").offsetHeight + "px";
+  document.body.style.paddingRight = "340px";
+  board.classList.add("recorded");
+  add(steps, "p", "", `${run.command} (exit code ${run.exit_code})`);
+  add(steps, "p", "", run.calls.length
+    ? "Calls in the order they first happened. Faded files had no function running. Click a call to find it."
+    : "No function of this project ran.");
+  const label = end => !end ? "(outside the project)" : end.name === "<module>" ? "(top of file)" : end.name + "()";
+  run.calls.forEach((call, i) => {
+    const button = add(steps, "button", "", `${i + 1}. ${label(call.from)} → ${label(call.to)}`
+      + (call.count > 1 ? ` ×${call.count}` : ""));
+    add(button, "small", "", call.from && call.from.path !== call.to.path
+      ? `${call.from.path} → ${call.to.path}` : call.to.path);
+    button.addEventListener("click", e => {
+      e.stopPropagation();
+      if (button.classList.contains("selected")) return select(null);
+      const from = call.from && shownAs(byPath.get(call.from.path));
+      const to = shownAs(byPath.get(call.to.path));
+      focus(new Set([from, to]), a => a.kind === "call" && a.from === from && a.to === to, null);
+      button.classList.add("selected");
+      tiles.get(to).el.scrollIntoView({ block: "center", inline: "center" });
+    });
+  });
+}
+
+// ---- start ----
+
+document.body.addEventListener("click", () => select(null));
+const folderControls = document.getElementById("folders");
+folderControls.hidden = !allFolders().length;
+add(folderControls, "button", "", "Open all folders").addEventListener("click", () => {
+  for (const folder of allFolders()) folder.open = true;
+  render();
+});
+add(folderControls, "button", "", "Close all folders").addEventListener("click", () => { closeAll(); render(); });
+openWhatFits();
+if (graph.run) listCalls(graph.run);
+render();
+</script>
+</body>
+</html>
