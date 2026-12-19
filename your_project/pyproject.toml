@@ -1,0 +1,9 @@
+[project]
+name = "shelter"
+version = "0.1.0"
+description = "Example project for the vibecoding-buddy visualizer"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+shelter = "shelter.cli:main"
