@@ -14,6 +14,9 @@ Also runs `python main.py stats` inside the project folder and shows which funct
 called which. **This really runs the program**, including anything it writes or sends.
 Click ↗ next to a function or method that ran to open its call tree in a new tab: what called
 it above, what it called below, one level at a time.
+Recorded calls are numbered in the order they first happened. The number on a file, class or
+function is the call that first ran it, so follow the numbers to follow the run.
+Tick "Order by run" to line the tiles up in that order, with everything that did not run below.
 
 To record a project that has its own virtualenv, start buddy with that virtualenv's Python.
 

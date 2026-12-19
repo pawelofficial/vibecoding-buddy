@@ -33,7 +33,7 @@
                 background: #fff; color: #1f2933; font: bold 13px/14px Consolas, monospace; text-align: center; }
   .tile .fold:hover .icon { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
   #folders { white-space: nowrap; }
-  #only-label { white-space: nowrap; cursor: pointer; }
+  #only-label, #ordered-label { white-space: nowrap; cursor: pointer; }
   #whole { white-space: nowrap; font: inherit; }
   #tree-controls { white-space: nowrap; }
   #tree-controls button { margin-right: 6px; font: inherit; }
@@ -62,6 +62,8 @@
   .tile.selected { border-color: #1d4ed8; box-shadow: 0 0 0 2px #1d4ed8; }
   #arrows path.call { stroke: #1d4ed8; stroke-width: 2; }
   .ran-code { color: #1d4ed8; font-weight: bold; }
+  .tile .order { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 8px; background: #1d4ed8;
+                 color: #fff; font: bold 11px/16px Consolas, monospace; }
   #board.recorded:not(.focus) .tile:not(.ran) { opacity: .45; }
   #board.recorded:not(.focus) #arrows path:not(.call) { opacity: .3; }
   #steps { position: fixed; right: 0; bottom: 0; z-index: 4; width: 340px; box-sizing: border-box;
@@ -88,6 +90,7 @@
   <span id="call-key" hidden><svg width="30" height="8"><path d="M0 4H30" stroke="#1d4ed8" stroke-width="2"/></svg>A → B: A called B in this run</span>
   <span id="folders"></span>
   <label id="only-label"><input type="checkbox" id="only"> Show only connected tiles</label>
+  <label id="ordered-label" hidden><input type="checkbox" id="ordered"> Order by run</label>
   <button id="whole" hidden>Show whole map</button>
   <span id="tree-controls" hidden>
     <button id="less">− One step back</button>
@@ -117,7 +120,9 @@ const root = { key: "", path: "", children: [], open: true };
 const nodes = new Map();  // module name or folder path -> file or folder in the tree
 const tiles = new Map();  // same key -> its tile, created when first shown
 const only = document.getElementById("only");   // checkbox: hide unconnected tiles instead of fading them
+const ordered = document.getElementById("ordered");   // checkbox: lay tiles out in the order they first ran
 const handPlaced = new Map();   // key -> position of tiles dragged on the whole map
+const orderPlaced = new Map();  // the same for the map ordered by run
 let allTiles = [], allArrows = [];   // the whole map, for the folders that are open now
 let partial = false;                 // true while only some of it is shown
 let visible = [], arrows = [], placed = handPlaced;   // what is shown, and its hand-placed tiles
@@ -235,18 +240,29 @@ function treeLink(view, key, className, title) {
 }
 const callsLink = (key, className) => treeLink("calls", key, className, "Open its calls in this run in a new tab");
 
-// Functions that ran, as "path:name". A nested function also marks the function or method around it.
-const ran = new Set(), ranFiles = new Set();
-for (const call of graph.run?.calls ?? []) {
+// What ran -> the number of the call in the list that first started it, 0 for the script itself.
+// Functions are "path:name"; a nested function also marks the function or class around it.
+const ran = new Map(), ranFiles = new Map();
+for (const [i, call] of (graph.run?.calls ?? []).entries()) {
   for (const end of [call.from, call.to]) {
     if (!end) continue;
-    ranFiles.add(end.path);
+    const number = end.name === "<module>" ? 0 : i + 1;
+    const first = (map, key) => { if (!map.has(key)) map.set(key, number); };
+    first(ranFiles, end.path);
     const parts = end.name.split(".");
-    parts.forEach((_, i) => ran.add(end.path + ":" + parts.slice(0, i + 1).join(".")));
+    parts.forEach((_, i) => first(ran, end.path + ":" + parts.slice(0, i + 1).join(".")));
   }
+}
+function addNumber(parent, number) {
+  if (number === undefined) return;
+  add(parent, "span", "order", number ? String(number) : "start").title =
+    number ? `First ran in call ${number} of the recorded run` : "The run starts here";
 }
 const ranClass = (module, name) => ran.has(module.path + ":" + name) ? " ran-code" : "";
 const anyRan = node => filesIn(node).some(f => ranFiles.has(f.path));
+// A folder first ran when the first of its files did.
+const firstRan = node => filesIn(node).map(f => ranFiles.get(f.path))
+  .filter(n => n !== undefined).sort((a, b) => a - b)[0];
 
 function setOpen(folder, open) {
   folder.open = open;
@@ -287,13 +303,16 @@ function createTile(node) {
   if (node.calls) label.textContent = node.path;
   else if (node.parent === root || center) label.textContent = node.parent.path || "./";
   else folderButton(label, node.parent.path, node.parent, false);
+  addNumber(title, node.calls ? ran.get(node.key) : firstRan(node));
   const body = add(el, "div", "body");
   if (node.children) {
     folderButton(title, name, node, true);
     const total = filesIn(node).length;
     add(title, "small", "", total === 1 ? "1 file" : total + " files");
     for (const child of node.children.slice(0, LISTED)) {
-      add(body, "div", anyRan(child) ? "ran-code" : "", child.path.slice(node.path.length));
+      const line = add(body, "div", anyRan(child) ? "ran-code" : "");
+      addNumber(line, firstRan(child));
+      line.append(child.path.slice(node.path.length));
     }
     const more = node.children.length - LISTED;
     if (more > 0) add(body, "div", "bases", `and ${more} more`);
@@ -327,26 +346,25 @@ function fillFunction(body, key) {
 }
 
 function fillFile(body, module, tile) {
-  const addCallsLink = (line, name) => {
+  const addFunction = (parent, className, name, label) => {
     const key = module.path + ":" + name;
+    const line = add(parent, "div", className + ranClass(module, name));
+    addNumber(line, ran.get(key));
+    line.append(label + "()");
     if (recorded.has(key)) line.append(callsLink(key, "open-calls"));
   };
   if (module.error) add(body, "div", "error", module.error);
   for (const cls of module.classes) {
     const details = add(body, cls.methods.length ? "details" : "div");
     const line = add(details, cls.methods.length ? "summary" : "div");
+    addNumber(line, ran.get(module.path + ":" + cls.name));
     add(line, "b", ranClass(module, cls.name), cls.name);
     if (cls.bases.length) add(line, "span", "bases", "(" + cls.bases.join(", ") + ")");
-    for (const name of cls.methods) {
-      const method = cls.name + "." + name;
-      addCallsLink(add(details, "div", "method" + ranClass(module, method), name + "()"), method);
-    }
+    for (const name of cls.methods) addFunction(details, "method", cls.name + "." + name, name);
     details.addEventListener("toggle", () => resized(tile));
     line.addEventListener("click", e => { if (cls.methods.length) e.stopPropagation(); });
   }
-  for (const name of module.functions) {
-    addCallsLink(add(body, "div", ranClass(module, name), name + "()"), name);
-  }
+  for (const name of module.functions) addFunction(body, "", name, name);
 }
 
 // ---- what is on the map ----
@@ -399,7 +417,7 @@ function showPart(near, isNear) {
   partial = near !== null;
   visible = partial ? allTiles.filter(t => near.has(t.key)) : allTiles;
   arrows = partial ? allArrows.filter(isNear) : allArrows;
-  placed = partial ? new Map() : handPlaced;   // dragging in a partial view leaves the whole map alone
+  placed = partial ? new Map() : ordered.checked ? orderPlaced : handPlaced;   // dragging in a partial view leaves the whole map alone
   for (const tile of allTiles) tile.el.hidden = !visible.includes(tile);
   for (const arrow of allArrows) arrow.el.toggleAttribute("hidden", partial && !isNear(arrow));
   document.getElementById("whole").hidden = !partial;
@@ -465,6 +483,7 @@ function arrangeColumns(links) {
 
 function layout() {
   for (const t of visible) t.h = t.el.offsetHeight;
+  if (ordered.checked) return layoutOrdered();
   const heights = columns.map(c => c.reduce((sum, t) => sum + t.h + GAP_Y, -GAP_Y));
   const tallest = Math.max(...heights);
   columns.forEach((column, i) => {
@@ -478,10 +497,32 @@ function layout() {
   draw();
 }
 
+// Read like text, line by line: first what ran, in order, then everything that did not run.
+function layoutOrdered() {
+  const gap = 40, lineGap = 70;
+  const room = document.documentElement.clientWidth - document.getElementById("steps").offsetWidth - 2 * MARGIN;
+  const perLine = Math.max(2, Math.floor((room + gap) / (WIDTH + gap)));
+  const number = t => firstRan(nodes.get(t.key));
+  const didRun = visible.filter(t => number(t) !== undefined).sort((a, b) => number(a) - number(b));
+  const didNot = visible.filter(t => number(t) === undefined);
+  let y = MARGIN + 30;   // room for arrows that arch over the top line
+  for (const group of [didRun, didNot]) {
+    for (let i = 0; i < group.length; i += perLine) {
+      const line = group.slice(i, i + perLine);
+      line.forEach((t, j) => {
+        ({ x: t.x, y: t.y } = placed.get(t.key) ?? { x: MARGIN + j * (WIDTH + gap), y });
+      });
+      y += Math.max(...line.map(t => t.h)) + lineGap;
+    }
+  }
+  draw();
+}
+
 // A class was opened or closed: shift the tiles below, except those placed by hand.
 function resized(tile) {
   if (!visible.includes(tile)) return;
   if (center) return layoutTree();
+  if (ordered.checked) return layout();
   const change = tile.el.offsetHeight - tile.h;
   tile.h += change;
   if (!placed.has(tile.key)) {
@@ -507,7 +548,7 @@ function draw() {
   const pairs = new Set(arrows.map(a => a.from + " " + a.to));
   for (const arrow of arrows) {
     const a = tiles.get(arrow.from), b = tiles.get(arrow.to);
-    const curve = center ? treeArrow(arrow, a, b) : mapArrow(arrow, a, b);
+    const curve = center || ordered.checked ? treeArrow(arrow, a, b) : mapArrow(arrow, a, b);
     // `from` is the file that imports or inherits. Those arrows are drawn pointing into it,
     // from the file it uses; a call points from the caller to what it calls.
     if (arrow.kind !== "call") curve.reverse();
@@ -575,7 +616,7 @@ function startTree() {
   document.getElementById("tree-controls").hidden = false;
   document.getElementById("call-key").hidden = !graph.run;
   document.getElementById("hint").textContent =
-    ofCalls ? `Above: what called it. Below: what it called, in order. Recorded from: ${graph.run.command}`
+    ofCalls ? `Above: what called it. Below: what it called, in order. Numbers show the order in which functions first ran. Recorded from: ${graph.run.command}`
     : "Above: what a file uses. Below: what uses it. Click +3 on a tile to show 3 more files connected to it.";
   if (ofCalls) {
     for (const key of document.querySelectorAll(".file-key")) key.hidden = true;
@@ -814,13 +855,13 @@ const byPath = new Map(graph.modules.map(m => [m.path, m.name]));
 // List every recorded call; the arrows are added by render().
 function listCalls(run) {
   const steps = document.getElementById("steps");
-  steps.hidden = document.getElementById("call-key").hidden = false;
+  for (const el of [steps, ...document.querySelectorAll("#call-key, #ordered-label")]) el.hidden = false;
   steps.style.top = document.querySelector("header").offsetHeight + "px";
   document.body.style.paddingRight = "340px";
   board.classList.add("recorded");
   add(steps, "p", "", `${run.command} (${run.python}, exit code ${run.exit_code})`);
   add(steps, "p", "", run.calls.length
-    ? "Calls in the order they first happened. Faded files had no function running. Click a call to find it, or ↗ to open its call tree."
+    ? "Calls in the order they first happened. The numbers on the tiles are the same: the call that first ran that file, class or function. Faded files had no function running. Click a call to find it, or ↗ to open its call tree."
     : run.exit_code ? `The program failed before any function ran. The error is in the terminal. If it is a SyntaxError, the project may need a newer Python than ${run.python}.`
     : "No function of this project ran.");
   run.calls.forEach((call, i) => {
@@ -854,8 +895,16 @@ document.addEventListener("click", e => {
   e.preventDefault();
   if (nodes.get(lastClicked).children) setOpen(nodes.get(lastClicked), true);
 }, true);
-document.getElementById("only-label").addEventListener("click", e => e.stopPropagation());
+for (const id of ["only-label", "ordered-label"]) {
+  document.getElementById(id).addEventListener("click", e => e.stopPropagation());
+}
 only.addEventListener("change", () => select(selected));
+ordered.addEventListener("change", () => {
+  if (partial) return select(selected);
+  showPart(null);
+  window.scrollTo(0, 0);
+});
+window.addEventListener("resize", () => { if (!center && ordered.checked) layout(); });
 const folderControls = document.getElementById("folders");
 folderControls.hidden = !allFolders().length;
 add(folderControls, "button", "", "Open all folders").addEventListener("click", () => {
