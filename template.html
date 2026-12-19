@@ -33,6 +33,17 @@
                 background: #fff; color: #1f2933; font: bold 13px/14px Consolas, monospace; text-align: center; }
   .tile .fold:hover .icon { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
   #folders { white-space: nowrap; }
+  #only-label { white-space: nowrap; cursor: pointer; }
+  #whole { white-space: nowrap; font: inherit; }
+  #tree-controls { white-space: nowrap; }
+  #tree-controls button { margin-right: 6px; font: inherit; }
+  .tile .open-tree { float: right; margin-left: 6px; padding: 0 4px; border-radius: 3px; color: #46525f;
+                     font-weight: normal; text-decoration: none; }
+  .tile .open-tree:hover { background: #1d4ed8; color: #fff; }
+  .tile .grow { position: absolute; right: 10px; bottom: -11px; padding: 1px 8px; border: 1px solid #1d4ed8;
+                border-radius: 10px; background: #fff; color: #1d4ed8; font: bold 12px/16px Consolas, monospace; cursor: pointer; }
+  .tile .grow:hover { background: #1d4ed8; color: #fff; }
+  .tile.center { border: 3px solid #1f2933; }
   #folders button { margin-right: 6px; font: inherit; }
   .tile .body { padding: 6px 10px 8px 24px; font-family: Consolas, monospace; font-size: 12px; }
   .tile .body:empty { display: none; }
@@ -65,18 +76,25 @@
 <body>
 <header>
   <b id="title"></b>
-  <span><svg width="30" height="8"><path d="M0 4H30" stroke="#9aa7b5" stroke-width="1.5"/></svg>imports</span>
-  <span><svg width="30" height="8"><path d="M0 4H30" stroke="#c2410c" stroke-width="2" stroke-dasharray="6 4"/></svg>inherits from</span>
-  <span id="call-key" hidden><svg width="30" height="8"><path d="M0 4H30" stroke="#1d4ed8" stroke-width="2"/></svg>called in this run</span>
+  <span><svg width="30" height="8"><path d="M0 4H30" stroke="#9aa7b5" stroke-width="1.5"/></svg>A → B: B imports A</span>
+  <span><svg width="30" height="8"><path d="M0 4H30" stroke="#c2410c" stroke-width="2" stroke-dasharray="6 4"/></svg>A → B: B inherits from A</span>
+  <span id="call-key" hidden><svg width="30" height="8"><path d="M0 4H30" stroke="#1d4ed8" stroke-width="2"/></svg>A → B: A called B in this run</span>
   <span id="folders"></span>
-  <span class="hint">Drag tiles to move them. Click a tile to see only its arrows, a class to list its methods. Double-click a folder or click its + to open it, − to close it.</span>
+  <label id="only-label"><input type="checkbox" id="only"> Show only connected tiles</label>
+  <button id="whole" hidden>Show whole map</button>
+  <span id="tree-controls" hidden>
+    <button id="less">− One step back</button>
+    <button id="more">+ One level more</button>
+    <span id="tree-count"></span>
+  </span>
+  <span class="hint" id="hint">Drag tiles to move them. Click a tile to see only its arrows, a class to list its methods. Double-click a folder or click its + to open it, − to close it.</span>
 </header>
 <div id="board">
   <svg id="arrows">
     <defs>
-      <marker id="head-import" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#9aa7b5;stroke:none;opacity:1"/></marker>
-      <marker id="head-inherit" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#c2410c;stroke:none;opacity:1"/></marker>
-      <marker id="head-call" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#1d4ed8;stroke:none;opacity:1"/></marker>
+      <marker id="head-import" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#9aa7b5;stroke:none;opacity:1"/></marker>
+      <marker id="head-inherit" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#c2410c;stroke:none;opacity:1"/></marker>
+      <marker id="head-call" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#1d4ed8;stroke:none;opacity:1"/></marker>
     </defs>
   </svg>
 </div>
@@ -91,7 +109,14 @@ const svg = document.getElementById("arrows");
 const root = { key: "", path: "", children: [], open: true };
 const nodes = new Map();  // module name or folder path -> file or folder in the tree
 const tiles = new Map();  // same key -> its tile, created when first shown
-let visible = [], arrows = [], columns = [], selected = null, lastClicked = null;
+const only = document.getElementById("only");   // checkbox: hide unconnected tiles instead of fading them
+const handPlaced = new Map();   // key -> position of tiles dragged on the whole map
+let allTiles = [], allArrows = [];   // the whole map, for the folders that are open now
+let partial = false;                 // true while only some of it is shown
+let visible = [], arrows = [], placed = handPlaced;   // what is shown, and its hand-placed tiles
+const asked = decodeURIComponent(location.hash.replace(/^#tree=/, ""));
+const center = graph.modules.some(m => m.name === asked) ? asked : null;   // set: this tab is a tree view
+let columns = [], selected = null, lastClicked = null;
 
 document.title = graph.project + " - buddy";
 document.getElementById("title").textContent = graph.project;
@@ -190,7 +215,7 @@ function setOpen(folder, open) {
   folder.open = open;
   lastClicked = null;
   render();
-  const key = open ? shownAs(filesIn(folder)[0].key) : folder.key;
+  const key = selected ?? (open ? shownAs(filesIn(folder)[0].key) : folder.key);
   tiles.get(key).el.scrollIntoView({ block: "center", inline: "center" });
 }
 
@@ -218,7 +243,18 @@ function createTile(node) {
   const title = add(el, "h2");
   const name = node.path.slice(node.parent.path.length);
   const label = add(title, "small");
-  if (node.parent === root) label.textContent = "./";
+  if (!node.children) {
+    const link = document.createElement("a");
+    link.className = "open-tree";
+    link.textContent = "↗";
+    link.title = "Open this file's connections in a new tab";
+    link.href = "#tree=" + encodeURIComponent(node.key);
+    link.target = "_blank";
+    link.draggable = false;
+    link.addEventListener("click", e => e.stopPropagation());
+    title.prepend(link);
+  }
+  if (node.parent === root || center) label.textContent = node.parent.path || "./";
   else folderButton(label, node.parent.path, node.parent, false);
   const body = add(el, "div", "body");
   if (node.children) {
@@ -264,50 +300,76 @@ function fillFile(body, module, tile) {
 
 // Show the tiles and arrows for the folders that are open now.
 function render() {
-  for (const tile of visible) tile.el.remove();
-  for (const arrow of arrows) arrow.el.remove();
-  visible = [];
+  const before = selected;
+  for (const tile of allTiles) tile.el.remove();
+  for (const arrow of allArrows) arrow.el.remove();
+  allTiles = [];
   const show = node => {
     if (node.children && node.open) return node.children.forEach(show);
     if (!tiles.has(node.key)) tiles.set(node.key, createTile(node));
-    visible.push(tiles.get(node.key));
+    allTiles.push(tiles.get(node.key));
   };
   show(root);
-  for (const tile of visible) board.append(tile.el);
+  for (const tile of allTiles) board.append(tile.el);
 
-  // One arrow per pair of tiles; inheritance wins over a plain import. Recorded calls get their own.
+  allArrows = collectArrows(shownAs);
+  allArrows.forEach(drawArrow);
+  showPart(null);
+  select(null);
+  // With "only connected" on, stay at the same tile, or at the folder that now hides it.
+  if (only.checked && before) {
+    const key = shownAs(before);
+    if (allTiles.includes(tiles.get(key))) select(key);
+  }
+}
+
+// One arrow per pair of tiles; inheritance wins over a plain import. Recorded calls get their own.
+// `tileFor` gives the tile that stands for a file.
+function collectArrows(tileFor) {
   const links = new Map(), callLinks = new Map();
   for (const edge of graph.edges) {
-    const from = shownAs(edge.from), to = shownAs(edge.to), id = from + " " + to;
+    const from = tileFor(edge.from), to = tileFor(edge.to), id = from + " " + to;
     if (from === to) continue;
     if (!links.has(id)) links.set(id, { from, to, kind: edge.kind });
     if (edge.kind === "inherit") links.get(id).kind = "inherit";
   }
   for (const call of graph.run?.calls ?? []) {
     if (!call.from) continue;
-    const from = shownAs(byPath.get(call.from.path)), to = shownAs(byPath.get(call.to.path));
+    const from = tileFor(byPath.get(call.from.path)), to = tileFor(byPath.get(call.to.path));
     if (from !== to) callLinks.set(from + " " + to, { from, to, kind: "call" });
   }
-  arrows = [...links.values()];
-  arrangeColumns();
-  arrows.push(...callLinks.values());
-  arrows.forEach(drawArrow);
-  select(null);
+  return [...links.values(), ...callLinks.values()];
+}
+
+// Lay out only the given tiles and the arrows that pass the test, or the whole map for null.
+function showPart(near, isNear) {
+  partial = near !== null;
+  visible = partial ? allTiles.filter(t => near.has(t.key)) : allTiles;
+  arrows = partial ? allArrows.filter(isNear) : allArrows;
+  placed = partial ? new Map() : handPlaced;   // dragging in a partial view leaves the whole map alone
+  for (const tile of allTiles) tile.el.hidden = !visible.includes(tile);
+  for (const arrow of allArrows) arrow.el.toggleAttribute("hidden", partial && !isNear(arrow));
+  document.getElementById("whole").hidden = !partial;
+  // Columns follow imports. In a partial view a tile may be connected by a recorded call alone.
+  const links = arrows.filter(a => a.kind !== "call");
+  const linked = (a, b) => links.some(l => l.from === a && l.to === b || l.from === b && l.to === a);
+  const extra = partial ? arrows.filter(a => a.kind === "call" && !linked(a.from, a.to)) : [];
+  arrangeColumns([...links, ...extra]);
   layout();
 }
 
 function drawArrow(arrow) {
   arrow.el = document.createElementNS("http://www.w3.org/2000/svg", "path");
   arrow.el.classList.add(arrow.kind);
-  arrow.el.setAttribute("marker-end", `url(#head-${arrow.kind})`);
+  arrow.el.setAttribute("marker-mid", `url(#head-${arrow.kind})`);
   svg.append(arrow.el);
 }
 
 // Tiles nobody imports go left; everything else goes right of its importers.
-function arrangeColumns() {
+function arrangeColumns(links) {
   const importers = new Map(visible.map(t => [t.key, []]));
   const linked = new Map(visible.map(t => [t.key, []]));
-  for (const { from, to } of arrows) {
+  for (const { from, to } of links) {
     importers.get(to).push(from);
     linked.get(from).push(to);
     linked.get(to).push(from);
@@ -350,10 +412,8 @@ function layout() {
   columns.forEach((column, i) => {
     let y = MARGIN + (tallest - heights[i]) / 2;
     for (const t of column) {
-      if (!t.moved) {   // tiles placed by hand stay where they were put
-        t.x = MARGIN + i * (WIDTH + GAP_X);
-        t.y = y;
-      }
+      // Tiles placed by hand stay where they were put.
+      ({ x: t.x, y: t.y } = placed.get(t.key) ?? { x: MARGIN + i * (WIDTH + GAP_X), y });
       y += t.h + GAP_Y;
     }
   });
@@ -362,12 +422,13 @@ function layout() {
 
 // A class was opened or closed: shift the tiles below, except those placed by hand.
 function resized(tile) {
-  if (!tile.el.isConnected) return;
+  if (!visible.includes(tile)) return;
+  if (center) return layoutTree();
   const change = tile.el.offsetHeight - tile.h;
   tile.h += change;
-  if (!tile.moved) {
+  if (!placed.has(tile.key)) {
     const column = columns[tile.column];
-    for (const t of column.slice(column.indexOf(tile) + 1)) if (!t.moved) t.y += change;
+    for (const t of column.slice(column.indexOf(tile) + 1)) if (!placed.has(t.key)) t.y += change;
   }
   draw();
 }
@@ -385,16 +446,206 @@ function draw() {
   board.style.height = height + "px";
   svg.setAttribute("width", width + GAP_X);
   svg.setAttribute("height", height);
+  const pairs = new Set(arrows.map(a => a.from + " " + a.to));
   for (const arrow of arrows) {
     const a = tiles.get(arrow.from), b = tiles.get(arrow.to);
-    const y0 = arrow.kind === "call" ? 36 : 20;   // keep calls apart from imports
-    // Leave on the side facing the target; if the tiles are above each other, loop around the right.
-    const out = b.x + WIDTH < a.x ? -1 : 1, into = b.x > a.x + WIDTH ? -1 : 1;
-    const x1 = a.x + (out > 0 ? WIDTH : 0), y1 = a.y + y0;
-    const x2 = b.x + (into > 0 ? WIDTH : 0), y2 = b.y + y0;
-    arrow.el.setAttribute("d",
-      `M${x1} ${y1}C${x1 + out * 50} ${y1} ${x2 + into * 50} ${y2} ${x2} ${y2}`);
+    const curve = center ? treeArrow(arrow, a, b) : mapArrow(arrow, a, b);
+    // `from` is the file that imports or inherits. Those arrows are drawn pointing into it,
+    // from the file it uses; a call points from the caller to what it calls.
+    if (arrow.kind !== "call") curve.reverse();
+    // Two files that use each other share a line: keep their triangles apart.
+    const at = trianglePlace(curve, pairs.has(arrow.to + " " + arrow.from) ? 0.4 : 0.5);
+    arrow.el.setAttribute("d", splitCurve(curve, at));
   }
+}
+
+// Curves are [start, control, control, end], each [x, y].
+function pointOn([p, q, r, s], t) {
+  const u = 1 - t;
+  return [0, 1].map(i => u * u * u * p[i] + 3 * u * u * t * q[i] + 3 * u * t * t * r[i] + t * t * t * s[i]);
+}
+
+// Where along the curve to put the triangle: near `wanted`, but not hidden behind a tile.
+function trianglePlace(curve, wanted) {
+  const covered = t => {
+    const [x, y] = pointOn(curve, t);
+    return visible.some(v => x > v.x - 7 && x < v.x + WIDTH + 7 && y > v.y - 7 && y < v.y + v.h + 7);
+  };
+  for (let step = 0; step <= 0.4; step += 0.04) {
+    for (const t of [wanted + step, wanted - step]) if (t > 0.08 && t < 0.92 && !covered(t)) return t;
+  }
+  return wanted;
+}
+
+// The same curve in two pieces: SVG draws the triangle where they meet.
+function splitCurve([p, q, r, s], t) {
+  const mix = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const pq = mix(p, q), qr = mix(q, r), rs = mix(r, s), left = mix(pq, qr), right = mix(qr, rs);
+  return `M${p}C${pq} ${left} ${mix(left, right)}C${right} ${rs} ${s}`;
+}
+
+function mapArrow(arrow, a, b) {
+  const y0 = arrow.kind === "call" ? 36 : 20;   // keep calls apart from imports
+  // Leave on the side facing the target; if the tiles are above each other, loop around the right.
+  const out = b.x + WIDTH < a.x ? -1 : 1, into = b.x > a.x + WIDTH ? -1 : 1;
+  const x1 = a.x + (out > 0 ? WIDTH : 0), y1 = a.y + y0;
+  const x2 = b.x + (into > 0 ? WIDTH : 0), y2 = b.y + y0;
+  return [[x1, y1], [x1 + out * 50, y1], [x2 + into * 50, y2], [x2, y2]];
+}
+
+// ---- tree view: one file in the middle, in its own tab ----
+
+// What a file uses goes in the row above it, what uses it in the row below.
+// The last of `steps` holds what is expanded: "file up" shows what a file uses, "file down" what uses it.
+const treeArrows = [];       // every arrow of the project, file to file
+const around = new Map();    // file -> [{key, up, inherit}], the files it is connected to
+const steps = [];            // one set per click, so each click can be undone
+const bothWays = key => [key + " up", key + " down"];
+const isExpanded = (expanded, key, up) => expanded.has(key + (up ? " up" : " down"));
+
+function startTree() {
+  const { path } = nodes.get(center);
+  document.title = path + " - buddy";
+  document.getElementById("title").textContent = path;
+  for (const id of ["folders", "only-label"]) document.getElementById(id).hidden = true;
+  document.getElementById("tree-controls").hidden = false;
+  document.getElementById("call-key").hidden = !graph.run;
+  document.getElementById("hint").textContent =
+    "Above: what a file uses. Below: what uses it. Click +3 on a tile to show 3 more files connected to it.";
+  treeArrows.push(...collectArrows(key => key));
+  for (const module of graph.modules) around.set(module.name, []);
+  // Imports are listed before recorded calls, so they decide the row when the two disagree.
+  for (const up of [true, false]) {
+    for (const { from, to, kind } of treeArrows.filter(a => a.kind !== "call")) {
+      around.get(up ? from : to).push({ key: up ? to : from, up, inherit: kind === "inherit" });
+    }
+  }
+  for (const { from, to } of treeArrows.filter(a => a.kind === "call")) {
+    around.get(from).push({ key: to, up: true });
+    around.get(to).push({ key: from, up: false });
+  }
+  steps.push(new Set(bothWays(center)));
+  document.getElementById("more").addEventListener("click", () => {
+    steps.push(nextLevel());
+    renderTree(center);
+  });
+  document.getElementById("less").addEventListener("click", () => { steps.pop(); renderTree(center); });
+  window.addEventListener("resize", layoutTree);
+  renderTree(center);
+}
+
+// Keep going in the same direction: up from the files above, down from the files below. Turning
+// around at every file would reach most of a project in two steps, so that waits until the end.
+function nextLevel() {
+  const shown = new Set(allTiles.map(t => t.key)), next = new Set(steps[steps.length - 1]);
+  let grows = false;
+  for (const { key, row } of allTiles) {
+    for (const up of [true, false]) {
+      if (up ? row > 0 : row < 0) continue;
+      next.add(key + (up ? " up" : " down"));
+      grows ||= around.get(key).some(n => n.up === up && !shown.has(n.key));
+    }
+  }
+  return grows ? next : new Set(allTiles.flatMap(t => bothWays(t.key)));
+}
+
+// `anchor` is the tile that keeps its place on the screen.
+function renderTree(anchor) {
+  const top = () => tiles.get(anchor).el.getBoundingClientRect();
+  const before = allTiles.length ? top() : null;
+  const expanded = steps[steps.length - 1];
+  for (const tile of allTiles) tile.el.remove();
+  for (const arrow of allArrows) arrow.el.remove();
+
+  // Walk outwards from the center, as far as files are expanded.
+  const found = new Map([[center, { row: 0, inherit: false }]]);
+  for (const [key, { row }] of found) {   // a Map also visits what is added on the way
+    for (const next of around.get(key)) {
+      if (!isExpanded(expanded, key, next.up)) continue;
+      if (!found.has(next.key)) found.set(next.key, { row: row + (next.up ? -1 : 1), inherit: next.inherit });
+    }
+  }
+  const hidden = key => new Set(around.get(key).map(n => n.key).filter(k => !found.has(k))).size;
+  const complete = [...found.keys()].every(key => !hidden(key));
+
+  allTiles = [...found].map(([key, { row, inherit }]) => {
+    if (!tiles.has(key)) tiles.set(key, createTile(nodes.get(key)));
+    const tile = tiles.get(key), count = hidden(key);
+    Object.assign(tile, { row, inherit });
+    tile.el.classList.toggle("center", key === center);
+    tile.el.querySelector(".grow")?.remove();
+    if (count) {
+      const button = add(tile.el, "button", "grow", "+" + count);
+      button.title = `Show ${count} more connected ${count === 1 ? "file" : "files"}`;
+      button.addEventListener("click", e => {
+        e.stopPropagation();
+        if (e.detail > 1) return;   // a double-click is still one step
+        steps.push(new Set([...expanded, ...bothWays(key)]));
+        renderTree(key);
+      });
+    }
+    board.append(tile.el);
+    return tile;
+  });
+  // Every arrow between two files on screen, so that a tile's badge counts exactly what is missing.
+  allArrows = treeArrows.filter(a => found.has(a.from) && found.has(a.to));
+  allArrows.forEach(drawArrow);
+  visible = allTiles;
+  arrows = allArrows;
+  document.getElementById("more").disabled = complete;
+  document.getElementById("less").disabled = steps.length === 1;
+  document.getElementById("tree-count").textContent =
+    `${allTiles.length} of ${graph.modules.length} files` + (complete ? ", everything connected is shown" : "");
+  select(null);
+  layoutTree();
+  if (before) window.scrollBy(top().left - before.left, top().top - before.top);
+  else tiles.get(center).el.scrollIntoView({ block: "center", inline: "center" });
+}
+
+let centerSpot = null;   // where the center was laid out last time
+
+function layoutTree() {
+  const gap = 30, lineGap = 36, rowGap = 90;
+  const room = document.documentElement.clientWidth - 2 * MARGIN;
+  const perLine = Math.max(3, Math.floor((room + gap) / (WIDTH + gap)));
+  for (const t of visible) t.h = t.el.offsetHeight;
+  const rows = new Map();
+  for (const t of visible) rows.set(t.row, [...rows.get(t.row) ?? [], t]);
+  const widest = Math.max(...[...rows.values()].map(r => Math.min(r.length, perLine)));
+  const middle = MARGIN + Math.max(room, widest * (WIDTH + gap) - gap) / 2;
+  const spots = new Map();
+  let y = MARGIN + 30;   // room for arrows that arch over the top row
+  for (const number of [...rows.keys()].sort((a, b) => a - b)) {
+    // Inheritance first, then by folder so that colors stay together.
+    const path = t => nodes.get(t.key).path, folder = t => nodes.get(t.key).parent.path;
+    const row = rows.get(number).sort((a, b) => b.inherit - a.inherit
+      || folder(a).localeCompare(folder(b)) || path(a).localeCompare(path(b)));
+    for (let i = 0; i < row.length; i += perLine) {
+      const line = row.slice(i, i + perLine);
+      const left = middle - (line.length * (WIDTH + gap) - gap) / 2;
+      line.forEach((t, j) => spots.set(t.key, { x: left + j * (WIDTH + gap), y }));
+      y += Math.max(...line.map(t => t.h)) + lineGap;
+    }
+    y += rowGap - lineGap;
+  }
+  // New rows above push the center down: tiles placed by hand move along with it.
+  const spot = spots.get(center);
+  for (const p of centerSpot ? placed.values() : []) {
+    p.x = Math.max(0, p.x + spot.x - centerSpot.x);
+    p.y = Math.max(0, p.y + spot.y - centerSpot.y);
+  }
+  centerSpot = spot;
+  for (const t of visible) ({ x: t.x, y: t.y } = placed.get(t.key) ?? spots.get(t.key));
+  draw();
+}
+
+// Arrows run between the top and bottom edges; side by side, they arch over the tiles.
+function treeArrow(arrow, a, b) {
+  const shift = WIDTH / 2 + (arrow.kind === "call" ? 16 : 0);
+  const x1 = a.x + shift, x2 = b.x + shift;
+  if (b.y + b.h < a.y) return [[x1, a.y], [x1, a.y - 50], [x2, b.y + b.h + 50], [x2, b.y + b.h]];
+  if (a.y + a.h < b.y) return [[x1, a.y + a.h], [x1, a.y + a.h + 50], [x2, b.y - 50], [x2, b.y]];
+  return [[x1, a.y], [x1, a.y - 50], [x2, b.y - 50], [x2, b.y]];
 }
 
 // ---- mouse ----
@@ -413,12 +664,13 @@ function makeDraggable(tile) {
     const dx = e.pageX - start.px, dy = e.pageY - start.py;
     if (!dragged) {
       if (Math.hypot(dx, dy) < 5) return;   // still a click
-      dragged = tile.moved = true;
+      dragged = true;
       el.setPointerCapture(e.pointerId);
       el.classList.add("dragging");
     }
     tile.x = Math.max(0, start.x + dx);
     tile.y = Math.max(0, start.y + dy);
+    placed.set(tile.key, { x: tile.x, y: tile.y });
     draw();
   });
   const stop = () => { start = null; el.classList.remove("dragging"); };
@@ -437,20 +689,27 @@ function makeDraggable(tile) {
 function select(key) {
   const near = new Set([key]);
   const touches = arrow => arrow.from === key || arrow.to === key;
-  for (const arrow of arrows) if (touches(arrow)) near.add(arrow.from).add(arrow.to);
+  for (const arrow of allArrows) if (touches(arrow)) near.add(arrow.from).add(arrow.to);
   focus(near, touches, key);
 }
 
-// Fade everything except the given tiles and arrows.
+// Fade everything except the given tiles and arrows, or hide it if the checkbox is on.
 function focus(near, isNear, key) {
+  const any = [...near].some(n => n), before = selected;
   selected = key;
-  board.classList.toggle("focus", [...near].some(n => n));
-  for (const arrow of arrows) arrow.el.classList.toggle("near", isNear(arrow));
+  board.classList.toggle("focus", any);
+  for (const arrow of allArrows) arrow.el.classList.toggle("near", isNear(arrow));
   document.querySelector("#steps .selected")?.classList.remove("selected");
-  for (const tile of visible) {
+  for (const tile of allTiles) {
     tile.el.classList.toggle("near", near.has(tile.key));
     tile.el.classList.toggle("selected", tile.key === key);
   }
+  if (any && only.checked) showPart(near, isNear);
+  else if (partial) showPart(null);
+  else return;
+  // Everything moved: bring the tile that was clicked back into view.
+  const tile = tiles.get(key ?? before);
+  if (visible.includes(tile)) tile.el.scrollIntoView({ block: "center", inline: "center" });
 }
 
 // ---- recorded run ----
@@ -488,7 +747,18 @@ function listCalls(run) {
 
 // ---- start ----
 
-document.body.addEventListener("click", () => select(null));
+document.addEventListener("click", () => select(null));
+// With "only connected" on, the first click of a double-click moves the tiles, so the second
+// lands somewhere else. It still belongs to the tile that was clicked first.
+document.addEventListener("click", e => {
+  if (e.detail === 1) lastClicked = null;
+  if (e.detail < 2 || !only.checked || !lastClicked) return;
+  e.stopPropagation();
+  e.preventDefault();
+  if (nodes.get(lastClicked).children) setOpen(nodes.get(lastClicked), true);
+}, true);
+document.getElementById("only-label").addEventListener("click", e => e.stopPropagation());
+only.addEventListener("change", () => select(selected));
 const folderControls = document.getElementById("folders");
 folderControls.hidden = !allFolders().length;
 add(folderControls, "button", "", "Open all folders").addEventListener("click", () => {
@@ -496,9 +766,12 @@ add(folderControls, "button", "", "Open all folders").addEventListener("click", 
   render();
 });
 add(folderControls, "button", "", "Close all folders").addEventListener("click", () => { closeAll(); render(); });
-openWhatFits();
-if (graph.run) listCalls(graph.run);
-render();
+if (center) startTree();
+else {
+  openWhatFits();
+  if (graph.run) listCalls(graph.run);
+  render();
+}
 </script>
 </body>
 </html>

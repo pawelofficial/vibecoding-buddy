@@ -19,6 +19,11 @@ program starts.
 
 Folders can be closed into a single tile that keeps the arrows of everything inside.
 Big projects start with some folders closed.
+Tick "Show only connected tiles" to hide everything a clicked tile is not connected to.
 
-Arrows point to the file that defines a name, even when it is imported through an
-`__init__.py`. An `__init__.py` that only re-exports names is left out.
+The ↗ on a file opens it in a new tab with what it uses above and what uses it below.
+"One level more" goes one step further up and down, and a +3 on a tile expands just that tile.
+
+An arrow from A to B means that B imports A, or inherits from it. A is the file that defines
+the name, even when it is imported through an `__init__.py`. Blue arrows of a recorded run go
+from the caller to what it calls. An `__init__.py` that only re-exports names is left out.
